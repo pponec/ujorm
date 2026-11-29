@@ -100,6 +100,8 @@ public interface Key<DOMAIN, VALUE> extends
     /**
      * Returns a default value for substitution.
      * Defaults to {@code null} unless overridden.
+     * Do not confuse it with the null replacement of the {@link #getDefaultValue()} method
+     * nor with the initial value of a domain field.
      */
     @Nullable
     default VALUE getDefault() {
@@ -107,8 +109,16 @@ public interface Key<DOMAIN, VALUE> extends
     }
 
     /**
-     * Returns a default value used when the current property value is null.
-     * This feature is only relevant if the default value is not null.
+     * Returns the null replacement used by the generated setter
+     * ({@code value != null ? value : defaultValue}) and for a primitive component
+     * of a record constructor.
+     * <p>
+     * It is <b>NOT</b> the field initializer of the domain object: it is the zero/false
+     * of a primitive type and {@code null} for any other type (e.g. {@code String}),
+     * so calling a method on the result may throw a {@link NullPointerException}.
+     * To read the initial value of a JavaBean field, create a fresh domain object and read the key:
+     * {@code key.getValue(DomainHandlerProvider.getHandler(X.class).newDomain())}.
+     * A record has no field initializer, its {@code newDomain()} requires all values.
      */
     @Nullable VALUE getDefaultValue();
 
