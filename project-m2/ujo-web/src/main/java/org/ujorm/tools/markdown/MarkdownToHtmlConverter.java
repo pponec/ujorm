@@ -25,15 +25,16 @@ import java.util.regex.Pattern;
  *       {@code ## Title {#intro .note}} sets the identifier and CSS classes
  *       of the heading. The class {@code unlisted} excludes the heading
  *       from the table of contents.</li>
- *   <li><b>Table of contents</b>: a line {@code [TOC]} renders a nested
+ *   <li><b>Table of contents</b>: a line {@code [TOC]} (case-insensitive) renders a nested
  *       {@code <ul class="toc">} with links to all headings having an
- *       identifier.</li>
+ *       identifier, the headings in code blocks are skipped.</li>
  *   <li><b>Unordered lists</b>: lines starting with {@code -}, {@code *} or
  *       {@code +} followed by whitespace. A more indented item starts a nested
  *       list, an indented line without a marker continues the item text.</li>
  *   <li><b>Ordered lists</b>: lines starting with one or more digits followed
  *       by a dot and whitespace (e.g. {@code 1. First}). The actual numbering
- *       is delegated to the browser via {@code <ol>}.</li>
+ *       is delegated to the browser via {@code <ol>}. Nesting works the same way
+ *       as for the unordered lists, both list types can be mixed.</li>
  *   <li><b>Block quotes</b>: lines prefixed with {@code >}. Consecutive quoted
  *       lines are merged into a single {@code <blockquote>} containing one
  *       paragraph; a blank line ends the quote.</li>
@@ -312,19 +313,32 @@ public final class MarkdownToHtmlConverter {
     /**
      * Renders the table of contents: a nested list of links to the listed headings
      * outside code blocks. A heading level deeper by more than one is nested by one level only.
+     * <p>
+     * An indented line is a code block only at a block boundary, the same way as in the {@link #step} method,
+     * so an indented heading inside a list or after a paragraph text is listed.
      */
     private void renderToc(Element parent, List<String> lines) {
         var headings = new ArrayList<Heading>();
         var fence = false;
+        var codeAllowed = true;
         for (var raw : lines) {
             var line = raw.strip();
             if (line.startsWith("```")) {
                 fence = !fence;
+                codeAllowed = !fence;
+                continue;
             }
-            var heading = fence || INDENTED_CODE.matcher(raw).matches() ? null : Heading.of(line);
+            if (fence || codeAllowed && INDENTED_CODE.matcher(raw).matches()) {
+                continue;
+            }
+            var heading = Heading.of(line);
             if (heading != null && heading.listed()) {
                 headings.add(heading);
             }
+            codeAllowed = heading != null
+                    || line.isEmpty()
+                    || HORIZONTAL_RULE.matcher(line).matches()
+                    || TOC.matcher(line).matches();
         }
         if (headings.isEmpty()) {
             return;

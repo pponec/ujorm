@@ -463,6 +463,25 @@ class MarkdownToHtmlConverterTest {
         assertEquals("<div></div>", render("[TOC]"));
     }
 
+    /** Tests the table of contents lists an indented heading exactly when it is rendered as a heading. */
+    @Test
+    void testTableOfContentsIndentedHeading() {
+        var markdown = """
+                [TOC]
+                - Item
+                    ## Nested {#nested}
+
+                    ## Code {#code}
+                """;
+
+        var html = render(markdown);
+
+        assertTrue(html.contains("<h2 id=\"nested\">Nested</h2>"), html);
+        assertTrue(html.contains("<a href=\"#nested\">Nested</a>"), html);
+        assertFalse(html.contains("id=\"code\""), html);
+        assertFalse(html.contains("href=\"#code\""), html);
+    }
+
     /** Tests nested lists including a change of the list type and returning to the outer level. */
     @Test
     void testNestedLists() {
