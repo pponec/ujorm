@@ -21,8 +21,16 @@ import java.util.regex.Pattern;
  *   <li><b>Headings, level 1 – 6</b>: lines starting with one to six {@code #}
  *       characters followed by whitespace and the title text. A hash count
  *       greater than six is rendered as plain text.</li>
+ *   <li><b>Heading attributes</b> (Pandoc style): a trailing block like
+ *       {@code ## Title {#intro .note}} sets the identifier and CSS classes
+ *       of the heading. The class {@code unlisted} excludes the heading
+ *       from the table of contents.</li>
+ *   <li><b>Table of contents</b>: a line {@code [TOC]} renders a nested
+ *       {@code <ul class="toc">} with links to all headings having an
+ *       identifier.</li>
  *   <li><b>Unordered lists</b>: lines starting with {@code -}, {@code *} or
- *       {@code +} followed by whitespace.</li>
+ *       {@code +} followed by whitespace. A more indented item starts a nested
+ *       list, an indented line without a marker continues the item text.</li>
  *   <li><b>Ordered lists</b>: lines starting with one or more digits followed
  *       by a dot and whitespace (e.g. {@code 1. First}). The actual numbering
  *       is delegated to the browser via {@code <ol>}.</li>
@@ -60,9 +68,11 @@ import java.util.regex.Pattern;
  * <h4>Limitations</h4>
  * <p>
  * In order to keep the implementation small the converter intentionally omits
- * several features. In particular it does <em>not</em> support nested lists,
+ * several features. In particular it does <em>not</em> support blank lines inside lists,
  * setext-style headings ({@code ===}/{@code ---} underlines), reference-style
  * links, HTML pass-through, footnotes, task lists or strike-through.
+ * Heading identifiers are not checked for uniqueness and a heading should not contain a link,
+ * because its text is rendered into the anchor of the table of contents.
  * Inline emphasis is detected with a single
  * non-greedy regular expression, so pathological combinations of asterisks
  * and underscores may not be parsed exactly as in CommonMark / GFM.
@@ -105,6 +115,12 @@ public final class MarkdownToHtmlConverter {
     private static final String BLOCKQUOTE = "blockquote";
 
     private static final Pattern HEADING = Pattern.compile("^(#{1,6})\\s+(.+)$");
+    /** A heading text with trailing attributes like {@code {#id .class}}; group 1 = text, 2 = attributes. */
+    private static final Pattern HEADING_ATTRS = Pattern.compile("^(.+?)\\s*\\{((?:\\s*[#.][A-Za-z][\\w-]*)+)\\s*}$");
+    private static final Pattern ATTR = Pattern.compile("([#.])([A-Za-z][\\w-]*)");
+    private static final Pattern TOC = Pattern.compile("^\\[TOC]$", Pattern.CASE_INSENSITIVE);
+    /** The CSS class of a heading excluded from the table of contents. */
+    private static final String UNLISTED = "unlisted";
     /** Ordered ({@code 1.}) or unordered ({@code -}, {@code *}, {@code +}) list item; group 1 is digits only for {@code <ol>}. */
     private static final Pattern LIST = Pattern.compile("^(?:(\\d+)\\.|[*+\\-])\\s+(.+)$");
     private static final Pattern HORIZONTAL_RULE = Pattern.compile("^\\s*([-*_])(\\s*\\1){2,}\\s*$");
@@ -126,6 +142,22 @@ public final class MarkdownToHtmlConverter {
             "^\\s*(?:javascript|vbscript)\\s*:", Pattern.CASE_INSENSITIVE);
     /** Replacement href used when a link points to an unsafe scheme. */
     private static final String SAFE_FALLBACK_HREF = "#";
+
+    /** Write heading anchors as {@code <a name>} instead of the {@code id} attribute. */
+    private final boolean nameAnchors;
+
+    /** The converter writes heading identifiers as the {@code id} attribute. */
+    public MarkdownToHtmlConverter() {
+        this(false);
+    }
+
+    /**
+     * @param nameAnchors Write heading identifiers as {@code <a name>} elements,
+     *                    for HTML 3.2 viewers like the Swing {@code JEditorPane}.
+     */
+    public MarkdownToHtmlConverter(boolean nameAnchors) {
+        this.nameAnchors = nameAnchors;
+    }
 
     /**
      * Renders the markdown content into the parent HTML element.
@@ -187,10 +219,15 @@ public final class MarkdownToHtmlConverter {
             st.parent.addElement(Html.HR);
             return i;
         }
-        var heading = HEADING.matcher(line);
-        if (heading.matches()) {
+        var heading = Heading.of(line);
+        if (heading != null) {
             st.flushAll();
-            appendInline(st.parent.addHeadingX(heading.group(1).length()), heading.group(2).strip());
+            renderHeading(st.parent, heading);
+            return i;
+        }
+        if (TOC.matcher(line).matches()) {
+            st.flushAll();
+            renderToc(st.parent, lines);
             return i;
         }
         if (line.startsWith(">")) {
@@ -209,18 +246,109 @@ public final class MarkdownToHtmlConverter {
 
         var list = LIST.matcher(line);
         if (list.matches()) {
-            st.appendListItem(list.group(1) != null ? Html.OL : Html.UL, list.group(2).strip());
+            st.appendListItem(list.group(1) != null ? Html.OL : Html.UL, indentOf(raw), list.group(2).strip());
             return i;
         }
-        st.endList();
-
-        if (!st.paragraph.isEmpty()) {
-            st.paragraph.append(st.pendingBreak ? BREAK_MARKER : ' ');
+        if (st.lists.isEmpty() || indentOf(raw) == 0) {
+            st.endList();
         }
-        var hardBreak = line.endsWith("\\");
-        st.paragraph.append(hardBreak ? line.substring(0, line.length() - 1) : line);
-        st.pendingBreak = hardBreak;
+        st.appendText(line);
         return i;
+    }
+
+    /** Returns the width of the leading whitespace, a tab counts as four spaces. */
+    private static int indentOf(String raw) {
+        var result = 0;
+        for (var i = 0; i < raw.length() && Character.isWhitespace(raw.charAt(i)); i++) {
+            result += raw.charAt(i) == '\t' ? 4 : 1;
+        }
+        return result;
+    }
+
+    // --- Headings and the table of contents ------------------------------
+
+    /** A parsed heading line, the {@code id} is {@code null} if it is missing. */
+    private record Heading(int level, String text, String id, List<String> classes) {
+
+        /** Parses a stripped line or returns {@code null} if the line is not a heading. */
+        static Heading of(String line) {
+            var heading = HEADING.matcher(line);
+            if (!heading.matches()) {
+                return null;
+            }
+            var text = heading.group(2).strip();
+            var attrs = HEADING_ATTRS.matcher(text);
+            if (!attrs.matches()) {
+                return new Heading(heading.group(1).length(), text, null, List.of());
+            }
+            String id = null;
+            var classes = new ArrayList<String>();
+            for (var attr = ATTR.matcher(attrs.group(2)); attr.find(); ) {
+                if (attr.group(1).equals("#")) {
+                    id = attr.group(2);
+                } else {
+                    classes.add(attr.group(2));
+                }
+            }
+            return new Heading(heading.group(1).length(), attrs.group(1), id, classes);
+        }
+
+        boolean listed() {
+            return id != null && !classes.contains(UNLISTED);
+        }
+    }
+
+    /** Renders a heading with its identifier and CSS classes. */
+    private void renderHeading(Element parent, Heading heading) {
+        var element = parent.addHeadingX(heading.level(), heading.classes().toArray(String[]::new));
+        if (heading.id() != null && nameAnchors) {
+            element = element.addElement(Html.A).setName(heading.id());
+        } else {
+            element.setId(heading.id());
+        }
+        appendInline(element, heading.text());
+    }
+
+    /**
+     * Renders the table of contents: a nested list of links to the listed headings
+     * outside code blocks. A heading level deeper by more than one is nested by one level only.
+     */
+    private void renderToc(Element parent, List<String> lines) {
+        var headings = new ArrayList<Heading>();
+        var fence = false;
+        for (var raw : lines) {
+            var line = raw.strip();
+            if (line.startsWith("```")) {
+                fence = !fence;
+            }
+            var heading = fence || INDENTED_CODE.matcher(raw).matches() ? null : Heading.of(line);
+            if (heading != null && heading.listed()) {
+                headings.add(heading);
+            }
+        }
+        if (headings.isEmpty()) {
+            return;
+        }
+        var minLevel = headings.stream().mapToInt(Heading::level).min().getAsInt();
+        var lists = new ArrayList<Element>(List.of(parent.addUnorderedlist("toc")));
+        var items = new ArrayList<Element>();
+        for (var heading : headings) {
+            var depth = Math.min(heading.level() - minLevel, items.size());
+            trim(lists, depth + 1);
+            trim(items, depth);
+            if (lists.size() == depth) {
+                lists.add(items.get(depth - 1).addUnorderedlist());
+            }
+            items.add(lists.get(depth).addListItem());
+            appendInline(items.get(depth).addAnchor("#" + heading.id()), heading.text());
+        }
+    }
+
+    /** Removes the last items of the list to keep the required size at most. */
+    private static void trim(List<?> list, int size) {
+        if (list.size() > size) {
+            list.subList(size, list.size()).clear();
+        }
     }
 
     // --- Tables ----------------------------------------------------------
@@ -344,8 +472,8 @@ public final class MarkdownToHtmlConverter {
     private final class State {
         final Element parent;
         final StringBuilder paragraph = new StringBuilder();
-        Element list;
-        String listType;
+        /** Open lists from the outermost one; the paragraph buffer holds the text of the last item. */
+        final List<ListLevel> lists = new ArrayList<>();
         Element quote;
         StringBuilder quoteBuffer;
         StringBuilder fence;
@@ -365,31 +493,52 @@ public final class MarkdownToHtmlConverter {
         }
 
         boolean canStartIndentedCode() {
-            return paragraph.isEmpty() && list == null && quote == null;
+            return paragraph.isEmpty() && lists.isEmpty() && quote == null;
         }
 
         void flushParagraph() {
             if (!paragraph.isEmpty()) {
-                appendInline(parent.addParagraph(), paragraph.toString());
+                var target = lists.isEmpty() ? parent.addParagraph() : lists.get(lists.size() - 1).item;
+                appendInline(target, paragraph.toString());
                 paragraph.setLength(0);
             }
             pendingBreak = false;
         }
 
-        void appendListItem(String type, String content) {
+        /** Appends a line to the paragraph or list item text, a trailing backslash forces a line break. */
+        void appendText(String line) {
+            if (!paragraph.isEmpty()) {
+                paragraph.append(pendingBreak ? BREAK_MARKER : ' ');
+            }
+            pendingBreak = line.endsWith("\\");
+            paragraph.append(pendingBreak ? line.substring(0, line.length() - 1) : line);
+        }
+
+        void appendListItem(String type, int indent, String content) {
             flushParagraph();
             flushQuote();
             flushIndentedCode();
-            if (!type.equals(listType)) {
-                list = Html.UL.equals(type) ? parent.addUnorderedlist() : parent.addOrderedList();
-                listType = type;
+            while (lists.size() > 1 && indent <= lists.get(lists.size() - 2).indent) {
+                lists.remove(lists.size() - 1);
             }
-            appendInline(list.addListItem(), content);
+            var last = lists.isEmpty() ? null : lists.get(lists.size() - 1);
+            if (last == null) {
+                lists.add(new ListLevel(parent, type, indent));
+            } else if (indent > last.indent) {
+                lists.add(new ListLevel(last.item, type, indent));
+            } else if (!type.equals(last.type)) {
+                lists.set(lists.size() - 1, new ListLevel(last.container, type, last.indent));
+            }
+            var level = lists.get(lists.size() - 1);
+            level.item = level.list.addListItem();
+            appendText(content);
         }
 
         void endList() {
-            list = null;
-            listType = null;
+            if (!lists.isEmpty()) {
+                flushParagraph();
+                lists.clear();
+            }
         }
 
         void appendQuote(String content) {
@@ -432,6 +581,22 @@ public final class MarkdownToHtmlConverter {
                 writeCodeBlock(parent, indented.toString());
                 indented = null;
             }
+        }
+    }
+
+    /** An open list of the required indentation, the {@code item} is its last item. */
+    private static final class ListLevel {
+        final Element container;
+        final Element list;
+        final String type;
+        final int indent;
+        Element item;
+
+        ListLevel(Element container, String type, int indent) {
+            this.container = container;
+            this.list = Html.UL.equals(type) ? container.addUnorderedlist() : container.addOrderedList();
+            this.type = type;
+            this.indent = indent;
         }
     }
 }
