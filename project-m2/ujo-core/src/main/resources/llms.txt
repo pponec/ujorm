@@ -62,6 +62,17 @@ Do not list the `Meta*` constants by hand and do not scan fields by reflection.
 - For a raw `Class<?>` the result needs an unchecked cast, e.g. `(List) handler.getKeyList()`.
 - A hand-written `List.of(A, B, C)` is appropriate only for a subset of the keys, the handler cannot filter.
 
+### Key.getDefaultValue() is not the field initializer
+
+`key.getDefaultValue()` is only the null replacement used by the generated setter (`value != null ? value : defaultValue`)
+and for a primitive component of a record constructor:
+the zero/false of a primitive type and `null` for any other type (see `AbstractKey.getDefaultValue(Class)`,
+`JavaSourceGenerator.buildSetterBody`). It does NOT return the initializer of the domain field,
+so `key.getDefaultValue().equals(x)` throws an NPE for a `String` key.
+To read the initial value of a JavaBean field, create a fresh domain object and read the key:
+`key.getValue(DomainHandlerProvider.getHandler(X.class).newDomain())`.
+A record has no field initializer; its `newDomain()` without arguments throws an `IllegalArgumentException`.
+
 ## Criterion — Type-Safe WHERE Conditions
 
 `org.ujorm.core.criterion.Criterion<D>` is an immutable, composable WHERE predicate.

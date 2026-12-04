@@ -238,7 +238,8 @@ class MarkdownToHtmlConverterTest {
         assertTrue(lines.findLine("<p>Before block.</p>"));
         assertEquals("<pre>", lines.next());
         assertEquals("<code>line one", lines.next());
-        assertEquals("line two</code>", lines.next());
+        assertEquals("line two", lines.next());
+        assertEquals("</code>", lines.next());
         assertEquals("</pre>", lines.next());
         assertEquals("<p>After block.</p>", lines.next());
     }
@@ -414,6 +415,141 @@ class MarkdownToHtmlConverterTest {
         assertDoesNotThrow(() -> render(markdown));
     }
 
+    /** Tests the Pandoc style attributes of headings. */
+    @Test
+    void testHeadingAttributes() {
+        var markdown = """
+                ## Intro {#intro}
+                ### Note {#note .unlisted .warn}
+                #### Literal {#1bad}
+                """;
+
+        var lines = htmlLines(render(markdown));
+
+        assertTrue(lines.findLine("<h2 id=\"intro\">Intro</h2>"));
+        assertEquals("<h3 class=\"unlisted warn\" id=\"note\">Note</h3>", lines.next());
+        assertEquals("<h4>Literal {#1bad}</h4>", lines.next());
+    }
+
+    /** Tests heading identifiers written as anchors for the HTML 3.2 viewers. */
+    @Test
+    void testNameAnchors() {
+        var html = render(new MarkdownToHtmlConverter(true), "## Intro {#intro}\n## Plain");
+
+        assertEquals("<div><h2><a name=\"intro\">Intro</a></h2><h2>Plain</h2></div>", html);
+    }
+
+    /** Tests the table of contents: only headings with an identifier, nested by levels. */
+    @Test
+    void testTableOfContents() {
+        var markdown = """
+                # Title
+                [TOC]
+                ## One {#one}
+                #### Deep {#deep}
+                ## Hidden {#hidden .unlisted}
+                ## Two {#two}
+                ```
+                ## Code {#code}
+                ```
+                """;
+
+        var html = render(markdown);
+
+        assertTrue(html.contains("<h1>Title</h1><ul class=\"toc\">"
+                + "<li><a href=\"#one\">One</a><ul><li><a href=\"#deep\">Deep</a></li></ul></li>"
+                + "<li><a href=\"#two\">Two</a></li></ul><h2 id=\"one\">"), html);
+        assertFalse(html.contains("href=\"#hidden\""), html);
+        assertFalse(html.contains("href=\"#code\""), html);
+        assertEquals("<div></div>", render("[TOC]"));
+    }
+
+    /** Tests the table of contents lists an indented heading exactly when it is rendered as a heading. */
+    @Test
+    void testTableOfContentsIndentedHeading() {
+        var markdown = """
+                [TOC]
+                - Item
+                    ## Nested {#nested}
+
+                    ## Code {#code}
+                """;
+
+        var html = render(markdown);
+
+        assertTrue(html.contains("<h2 id=\"nested\">Nested</h2>"), html);
+        assertTrue(html.contains("<a href=\"#nested\">Nested</a>"), html);
+        assertFalse(html.contains("id=\"code\""), html);
+        assertFalse(html.contains("href=\"#code\""), html);
+    }
+
+    /** Tests nested lists including a change of the list type and returning to the outer level. */
+    @Test
+    void testNestedLists() {
+        var markdown = """
+                - A
+                  - A1
+                    1. A1a
+                  - A2
+                - B
+                    * B1
+                1. C
+                """;
+
+        var html = render(markdown);
+
+        assertEquals("<div><ul><li>A<ul><li>A1<ol><li>A1a</li></ol></li><li>A2</li></ul></li>"
+                + "<li>B<ul><li>B1</li></ul></li></ul><ol><li>C</li></ol></div>", html);
+        assertEquals("<div><ul><li>A<ul><li>B</li><li>C</li></ul></li></ul></div>",
+                render("- A\n    - B\n  - C"), "An uneven indentation keeps the nested list");
+    }
+
+    /** Tests the continuation lines of a list item, an unindented line ends the list. */
+    @Test
+    void testListItemContinuation() {
+        var markdown = """
+                - First line\\
+                  second line
+                  third line
+                - Next
+                Paragraph
+                """;
+
+        var html = render(markdown);
+
+        assertEquals("<div><ul><li>First line<br/>second line third line</li><li>Next</li></ul>"
+                + "<p>Paragraph</p></div>", html);
+    }
+
+    /** Tests that an underscore inside a word does not start an italic text. */
+    @Test
+    void testUnderscoreInsideWord() {
+        assertEquals("<div><p>Use snake_case_name, see_this <a href=\"a_b\">x</a> and <em>this</em>.</p></div>",
+                render("Use snake_case_name, see_this [x](a_b) and _this_."));
+    }
+
+    /** Tests that control characters and whitespace inside a scheme do not bypass the URL check. */
+    @Test
+    void testUnsafeUrlWithControlCharacters() {
+        assertEquals("<div><p><a href=\"#\">a</a> <a href=\"#\">b</a></p></div>",
+                render("[a](java\tscript:alert) [b](\u0001javascript:alert)"));
+    }
+
+    /** Tests a forced line break inside a block quote. */
+    @Test
+    void testBlockquoteLineBreak() {
+        assertEquals("<div><blockquote><p>one<br/>two</p></blockquote></div>", render("> one\\\n> two"));
+    }
+
+    /** Tests the table of contents skips an indented heading after a table, because it is rendered as a code. */
+    @Test
+    void testTableOfContentsAfterTable() {
+        var html = render("[TOC]\n## One {#one}\n| A |\n|---|\n    ## Code {#code}");
+
+        assertTrue(html.contains("<a href=\"#one\">One</a>"), html);
+        assertFalse(html.contains("href=\"#code\""), html);
+    }
+
     /** Inserts newlines between adjacent tags so {@link Lines#next()} follows DOM order after {@link Lines#findLine(String)}. */
     private static Lines htmlLines(String html) {
         return Lines.of(html.replace("><", ">\n<"));
@@ -421,9 +557,14 @@ class MarkdownToHtmlConverterTest {
 
     /** Renders the supplied markdown into a {@code <div>} wrapper and returns the produced HTML. */
     private static String render(String markdown) {
+        return render(new MarkdownToHtmlConverter(), markdown);
+    }
+
+    /** Renders the supplied markdown by the converter into a {@code <div>} wrapper. */
+    private static String render(MarkdownToHtmlConverter converter, String markdown) {
         var writer = new StringBuilder();
         var parent = new Element("div", XmlPrinter.forHtml(writer, HtmlConfig.ofEmptyElement()), 0);
-        new MarkdownToHtmlConverter().render(parent, markdown);
+        converter.render(parent, markdown);
         parent.close();
         return writer.toString();
     }
