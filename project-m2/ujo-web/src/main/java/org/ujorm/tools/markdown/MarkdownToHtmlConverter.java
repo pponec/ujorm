@@ -262,46 +262,6 @@ public final class MarkdownToHtmlConverter {
         return i;
     }
 
-    /** Returns the width of the leading whitespace, a tab counts as four spaces. */
-    private static int indentOf(String raw) {
-        var result = 0;
-        for (var i = 0; i < raw.length() && Character.isWhitespace(raw.charAt(i)); i++) {
-            result += raw.charAt(i) == '\t' ? 4 : 1;
-        }
-        return result;
-    }
-
-    // --- Headings and the table of contents ------------------------------
-
-    /** A parsed heading, the {@code id} is empty if it is missing. */
-    private record Heading(int level, String text, String id, List<String> classes) {
-
-        /** Creates the heading from a matched {@link #HEADING} pattern. */
-        static Heading of(Matcher heading) {
-            var level = heading.group(1).length();
-            var text = heading.group(2);
-            var attrs = HEADING_ATTRS.matcher(text);
-            if (!attrs.matches()) {
-                return new Heading(level, text, "", List.of());
-            }
-            var id = "";
-            var classes = new ArrayList<String>();
-            for (var attr = ATTR.matcher(attrs.group(2)); attr.find(); ) {
-                if (attr.group(1).equals("#")) {
-                    id = attr.group(2);
-                } else {
-                    classes.add(attr.group(2));
-                }
-            }
-            return new Heading(level, attrs.group(1), id, classes);
-        }
-
-        /** Is the heading listed in the table of contents? */
-        boolean listed() {
-            return !id.isEmpty() && !classes.contains(UNLISTED);
-        }
-    }
-
     /** Renders a heading with its identifier and CSS classes, a listed heading is collected for the TOC. */
     private void renderHeading(State st, Heading heading) {
         if (heading.listed()) {
@@ -328,11 +288,22 @@ public final class MarkdownToHtmlConverter {
         return dryRun.headings;
     }
 
+    /** Returns the width of the leading whitespace, a tab counts as four spaces. */
+    private int indentOf(String raw) {
+        var result = 0;
+        for (var i = 0; i < raw.length() && Character.isWhitespace(raw.charAt(i)); i++) {
+            result += raw.charAt(i) == '\t' ? 4 : 1;
+        }
+        return result;
+    }
+
+    // --- Table of contents -----------------------------------------------
+
     /**
      * Renders the table of contents: a nested list of links to the headings.
      * A heading level deeper by more than one is nested by one level only.
      */
-    private static void renderToc(Element parent, List<Heading> headings) {
+    private void renderToc(Element parent, List<Heading> headings) {
         if (headings.isEmpty()) {
             return;
         }
@@ -351,23 +322,16 @@ public final class MarkdownToHtmlConverter {
         }
     }
 
-    /** Removes the last items of the list to keep the required size at most. */
-    private static void trim(List<?> list, int size) {
-        if (list.size() > size) {
-            list.subList(size, list.size()).clear();
-        }
-    }
-
     // --- Tables ----------------------------------------------------------
 
     /** A row like {@code |---|:--:|---:|} (with optional alignment colons). */
-    private static boolean isTableSeparator(String row) {
+    private boolean isTableSeparator(String row) {
         var cells = splitTableRow(row);
         return !cells.isEmpty() && cells.stream().allMatch(c -> TABLE_CELL_SEP.matcher(c).matches());
     }
 
     /** Splits a pipe-separated table row into the stripped cells. */
-    private static List<String> splitTableRow(String row) {
+    private List<String> splitTableRow(String row) {
         var s = row.strip();
         var start = s.startsWith("|") ? 1 : 0;
         var end = s.endsWith("|") ? s.length() - 1 : s.length();
@@ -377,7 +341,7 @@ public final class MarkdownToHtmlConverter {
     }
 
     /** Renders the GFM table starting at the header row and returns the last consumed line index. */
-    private static int renderTable(Element parent, List<String> headers, List<String> lines, int start) {
+    private int renderTable(Element parent, List<String> headers, List<String> lines, int start) {
         var table = parent.addTable();
         appendTableRow(table.addTableHead(), Html.TH, headers);
         var body = table.addTableBody();
@@ -389,7 +353,7 @@ public final class MarkdownToHtmlConverter {
     }
 
     /** Appends a row of the inline formatted cells, an empty row is skipped. */
-    private static void appendTableRow(Element rows, String cellName, List<String> cells) {
+    private void appendTableRow(Element rows, String cellName, List<String> cells) {
         if (!cells.isEmpty()) {
             var tr = rows.addTableRow();
             cells.forEach(cell -> appendInline(tr.addElement(cellName), cell));
@@ -399,7 +363,7 @@ public final class MarkdownToHtmlConverter {
     // --- Inline rendering ------------------------------------------------
 
     /** Renders inline content, a {@link #LINE_BREAK} is written as the {@code <br/>} element. */
-    private static void appendInline(Element target, String text) {
+    private void appendInline(Element target, String text) {
         var segments = text.split(LINE_BREAK, -1);
         for (var j = 0; j < segments.length; j++) {
             if (j > 0) {
@@ -410,7 +374,7 @@ public final class MarkdownToHtmlConverter {
     }
 
     /** Tokenizes a single inline segment producing text, code, image, link, bold and italic nodes. */
-    private static void tokenizeSegment(Element target, String text) {
+    private void tokenizeSegment(Element target, String text) {
         var matcher = INLINE.matcher(text);
         var from = 0;
         while (matcher.find()) {
@@ -436,23 +400,23 @@ public final class MarkdownToHtmlConverter {
     }
 
     /** Strips the URL or returns the {@code fallback} when its scheme is unsafe, the ignored characters are skipped. */
-    private static String safeUrl(String url, Pattern unsafe, String fallback) {
+    private String safeUrl(String url, Pattern unsafe, String fallback) {
         var result = url.strip();
         return unsafe.matcher(URL_IGNORED_CHARS.matcher(result).replaceAll("")).lookingAt() ? fallback : result;
     }
 
     /** Applies the Markdown rule that trims one balanced surrounding space from code span content. */
-    private static String normalizeCodeSpan(String code) {
+    private String normalizeCodeSpan(String code) {
         if (code.length() > 1 && code.startsWith(" ") && code.endsWith(" ") && !code.isBlank()) {
             return code.substring(1, code.length() - 1);
         }
         return code;
     }
 
-    // --- Mutable state holder --------------------------------------------
+    // --- Inner classes ---------------------------------------------------
 
     /** Aggregates pending block-level state during a single render call. */
-    private static final class State {
+    private final class State {
         final Element parent;
         final List<String> lines;
         /** Render the table of contents, the dry run collecting the headings does not. */
@@ -573,6 +537,44 @@ public final class MarkdownToHtmlConverter {
             this.list = ordered ? container.addOrderedList() : container.addUnorderedlist();
             this.ordered = ordered;
             this.indent = indent;
+        }
+    }
+
+    /** A parsed heading, the {@code id} is empty if it is missing. */
+    private record Heading(int level, String text, String id, List<String> classes) {
+
+        /** Creates the heading from a matched {@link #HEADING} pattern. */
+        static Heading of(Matcher heading) {
+            var level = heading.group(1).length();
+            var text = heading.group(2);
+            var attrs = HEADING_ATTRS.matcher(text);
+            if (!attrs.matches()) {
+                return new Heading(level, text, "", List.of());
+            }
+            var id = "";
+            var classes = new ArrayList<String>();
+            for (var attr = ATTR.matcher(attrs.group(2)); attr.find(); ) {
+                if (attr.group(1).equals("#")) {
+                    id = attr.group(2);
+                } else {
+                    classes.add(attr.group(2));
+                }
+            }
+            return new Heading(level, attrs.group(1), id, classes);
+        }
+
+        /** Is the heading listed in the table of contents? */
+        boolean listed() {
+            return !id.isEmpty() && !classes.contains(UNLISTED);
+        }
+    }
+
+    // --- Static methods --------------------------------------------------
+
+    /** Removes the last items of the list to keep the required size at most. */
+    private static void trim(List<?> list, int size) {
+        if (list.size() > size) {
+            list.subList(size, list.size()).clear();
         }
     }
 }
