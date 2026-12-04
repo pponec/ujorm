@@ -238,7 +238,8 @@ class MarkdownToHtmlConverterTest {
         assertTrue(lines.findLine("<p>Before block.</p>"));
         assertEquals("<pre>", lines.next());
         assertEquals("<code>line one", lines.next());
-        assertEquals("line two</code>", lines.next());
+        assertEquals("line two", lines.next());
+        assertEquals("</code>", lines.next());
         assertEquals("</pre>", lines.next());
         assertEquals("<p>After block.</p>", lines.next());
     }
@@ -518,6 +519,35 @@ class MarkdownToHtmlConverterTest {
 
         assertEquals("<div><ul><li>First line<br/>second line third line</li><li>Next</li></ul>"
                 + "<p>Paragraph</p></div>", html);
+    }
+
+    /** Tests that an underscore inside a word does not start an italic text. */
+    @Test
+    void testUnderscoreInsideWord() {
+        assertEquals("<div><p>Use snake_case_name, see_this <a href=\"a_b\">x</a> and <em>this</em>.</p></div>",
+                render("Use snake_case_name, see_this [x](a_b) and _this_."));
+    }
+
+    /** Tests that control characters and whitespace inside a scheme do not bypass the URL check. */
+    @Test
+    void testUnsafeUrlWithControlCharacters() {
+        assertEquals("<div><p><a href=\"#\">a</a> <a href=\"#\">b</a></p></div>",
+                render("[a](java\tscript:alert) [b](\u0001javascript:alert)"));
+    }
+
+    /** Tests a forced line break inside a block quote. */
+    @Test
+    void testBlockquoteLineBreak() {
+        assertEquals("<div><blockquote><p>one<br/>two</p></blockquote></div>", render("> one\\\n> two"));
+    }
+
+    /** Tests the table of contents skips an indented heading after a table, because it is rendered as a code. */
+    @Test
+    void testTableOfContentsAfterTable() {
+        var html = render("[TOC]\n## One {#one}\n| A |\n|---|\n    ## Code {#code}");
+
+        assertTrue(html.contains("<a href=\"#one\">One</a>"), html);
+        assertFalse(html.contains("href=\"#code\""), html);
     }
 
     /** Inserts newlines between adjacent tags so {@link Lines#next()} follows DOM order after {@link Lines#findLine(String)}. */

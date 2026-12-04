@@ -5,6 +5,7 @@ The Ujorm release notes
 release 3.0.8-SNAPSHOT (?)
 + WEB: MarkdownToHtmlConverter supports Pandoc style heading attributes ({#id .class}), a table of contents by the [TOC] line (headings with an identifier, the class unlisted excludes one), nested lists by indentation and continuation lines of a list item (an indented line after an item continues its text, it no longer starts a paragraph).
 + WEB: The constructor MarkdownToHtmlConverter(true) writes heading identifiers as <a name> anchors for HTML 3.2 viewers like the Swing JEditorPane.
++ WEB: MarkdownToHtmlConverter fixes: an underscore inside a word (snake_case, URL) does not start an italic text, control characters and spaces in a URL scheme do not bypass the javascript: check, the table of contents lists exactly the rendered headings, a trailing backslash breaks a line of a block quote too and an indented code block ends with a newline like a fenced one.
 
 release 3.0.7 (2026-11-22)
 + META: The APT processor generates the Meta* type as an interface (was an abstract class); the keys are its constants and the handler comes from a private static method meta(). Usage like MetaEmployee.name is unchanged, only an 'extends MetaXxx' must become 'implements'.
