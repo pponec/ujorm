@@ -2,6 +2,8 @@ The Ujorm release notes
 (Maven groupId: org.ujorm)
 *******************************
 
+release 3.0.9-SNAPSHOT (?)
+
 release 3.0.8 (2026-12-04)
 + WEB: MarkdownToHtmlConverter supports Pandoc style heading attributes ({#id .class}), a table of contents by the [TOC] line (headings with an identifier, the class unlisted excludes one), nested lists by indentation and continuation lines of a list item (an indented line after an item continues its text, it no longer starts a paragraph).
 + WEB: The constructor MarkdownToHtmlConverter(true) writes heading identifiers as <a name> anchors for HTML 3.2 viewers like the Swing JEditorPane.
